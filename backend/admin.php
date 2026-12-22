@@ -6,7 +6,12 @@
 
 session_start();
 
-$dbDir = __DIR__ . '/storage';
+// Auto-detect Laravel storage/app when deployed into public/, or backend/storage when standalone
+if (is_dir(dirname(__DIR__) . '/storage/app')) {
+    $dbDir = dirname(__DIR__) . '/storage/app';
+} else {
+    $dbDir = __DIR__ . '/storage';
+}
 if (!is_dir($dbDir)) {
     mkdir($dbDir, 0775, true);
 }
