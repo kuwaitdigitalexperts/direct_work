@@ -311,7 +311,79 @@ function errorResponse($message, $statusCode = 400) {
     exit;
 }
 
+function sanitizeUser($user) {
+    unset($user['password'], $user['otp_code'], $user['otp_expires_at']);
+    return $user;
+}
+
+function getBearerToken() {
+    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (empty($authHeader) && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        foreach ($headers as $key => $value) {
+            if (strtolower($key) === 'authorization') {
+                $authHeader = $value;
+                break;
+            }
+        }
+    }
+    if (preg_match('/Bearer\s+(\S+)/i', $authHeader, $matches)) {
+        return $matches[1];
+    }
+    return null;
+}
+
+function issueSessionToken(&$db, $userId, $dataFile) {
+    if (!isset($db['sessions']) || !is_array($db['sessions'])) {
+        $db['sessions'] = [];
+    }
+    $plainToken = bin2hex(random_bytes(32));
+    $db['sessions'][] = [
+        'token_hash' => hash('sha256', $plainToken),
+        'user_id' => $userId,
+        'created_at' => date('Y-m-d H:i:s'),
+    ];
+    saveDb($db, $dataFile);
+    return $plainToken;
+}
+
+function getAuthenticatedUserIndex(&$db) {
+    $token = getBearerToken();
+    if (!$token) {
+        return null;
+    }
+    $tokenHash = hash('sha256', $token);
+    $sessions = $db['sessions'] ?? [];
+    foreach ($sessions as $session) {
+        if (isset($session['token_hash']) && hash_equals($session['token_hash'], $tokenHash)) {
+            $userId = $session['user_id'] ?? null;
+            foreach (($db['users'] ?? []) as $idx => $u) {
+                if (($u['id'] ?? null) === $userId) {
+                    return $idx;
+                }
+            }
+        }
+    }
+    return null;
+}
+
+function verifyUserPassword($storedPassword, $inputPassword) {
+    if (empty($storedPassword)) {
+        return false;
+    }
+    if (password_get_info($storedPassword)['algo'] !== 0) {
+        return password_verify($inputPassword, $storedPassword);
+    }
+    return hash_equals($storedPassword, $inputPassword);
+}
+
 // ----------------- ROUTES ----------------- //
+
+// 0. Admin Portal Route
+if ($rawUri === '/admin' || $rawUri === '/admin/') {
+    header('Location: /admin.php');
+    exit;
+}
 
 // 1. Root Health Check
 if ($rawUri === '/' || $rawUri === '/api' || $rawUri === '/api/v1' || $rawUri === '/api/v1/' || $uri === '/api/v1/' || $uri === '/api/v1') {
@@ -327,64 +399,73 @@ if ($rawUri === '/' || $rawUri === '/api' || $rawUri === '/api/v1' || $rawUri ==
 // 2. Auth: Login
 if ($uri === '/api/v1/auth/login' && $method === 'POST') {
     $login = strtolower(trim($body['login'] ?? ''));
-    $password = trim($body['password'] ?? '');
+    $password = (string)($body['password'] ?? '');
     $cleanPhone = preg_replace('/[^0-9]/', '', $login);
 
     if (empty($login) || empty($password)) {
-        jsonResponse(['status' => 'error', 'message' => 'يرجى إدخال البريد الإلكتروني أو رقم الهاتف وكلمة المرور.'], 422);
+        errorResponse('يرجى إدخال البريد الإلكتروني أو رقم الهاتف وكلمة المرور.', 422);
     }
 
-    $foundUser = null;
+    $foundIndex = null;
     $users = $db['users'] ?? [];
-    foreach ($users as $u) {
+    foreach ($users as $idx => $u) {
         $uEmail = strtolower($u['email'] ?? '');
         $uPhoneClean = preg_replace('/[^0-9]/', '', $u['phone'] ?? '');
         $uLicense = strtolower($u['commercial_license'] ?? '');
 
         if ($uEmail === $login || $uLicense === $login || (!empty($cleanPhone) && !empty($uPhoneClean) && $uPhoneClean === $cleanPhone)) {
-            $foundUser = $u;
+            $foundIndex = $idx;
             break;
         }
     }
 
-    if (!$foundUser) {
-        jsonResponse([
-            'status' => 'error',
-            'message' => 'بيانات الدخول غير صحيحة. لم يتم العثور على حساب مسجل بهذا البريد الإلكتروني أو رقم الهاتف.'
-        ], 401);
+    if ($foundIndex === null) {
+        errorResponse('بيانات الدخول غير صحيحة. لم يتم العثور على حساب مسجل بهذا البريد الإلكتروني أو رقم الهاتف.', 401);
     }
 
-    // Verify password if set on account
-    if (!empty($foundUser['password']) && $foundUser['password'] !== $password) {
-        jsonResponse([
-            'status' => 'error',
-            'message' => 'كلمة المرور غير صحيحة. يرجى التأكد من البيانات والمحاولة مجدداً.'
-        ], 401);
+    $foundUser = $db['users'][$foundIndex];
+    $storedPassword = (string)($foundUser['password'] ?? '');
+    if (!verifyUserPassword($storedPassword, $password)) {
+        errorResponse('كلمة المرور غير صحيحة. يرجى التأكد من البيانات والمحاولة مجدداً.', 401);
     }
 
-    jsonResponse(['user' => $foundUser], 200, 'laravel_sanctum_token_kuwait_' . time());
+    // Upgrade legacy plaintext password hash seamlessly on successful login
+    if (password_get_info($storedPassword)['algo'] === 0) {
+        $db['users'][$foundIndex]['password'] = password_hash($password, PASSWORD_BCRYPT);
+        $foundUser = $db['users'][$foundIndex];
+    }
+
+    $token = issueSessionToken($db, $foundUser['id'], $dataFile);
+    jsonResponse(['user' => sanitizeUser($foundUser)], 200, $token);
 }
 
 // 3. Auth: Register Applicant
 if ($uri === '/api/v1/auth/register' && $method === 'POST') {
     $email = strtolower(trim($body['email'] ?? ''));
-    $phone = preg_replace('/[^0-9]/', '', $body['phone'] ?? '');
+    $phoneRaw = trim($body['phone'] ?? '');
+    $phone = preg_replace('/[^0-9]/', '', $phoneRaw);
+    $password = (string)($body['password'] ?? '');
+    $fullName = trim($body['full_name'] ?? '');
+
+    if (empty($fullName) || empty($email) || strlen($password) < 6) {
+        errorResponse('يرجى إدخال الاسم الكامل والبريد الإلكتروني وكلمة مرور لا تقل عن 6 أحرف.', 422);
+    }
 
     foreach (($db['users'] ?? []) as $u) {
         if (!empty($email) && strtolower($u['email'] ?? '') === $email) {
-            jsonResponse(['status' => 'error', 'message' => 'البريد الإلكتروني مسجل بالفعل في المنصة.'], 422);
+            errorResponse('البريد الإلكتروني مسجل بالفعل في المنصة.', 422);
         }
         if (!empty($phone) && preg_replace('/[^0-9]/', '', $u['phone'] ?? '') === $phone) {
-            jsonResponse(['status' => 'error', 'message' => 'رقم الهاتف مسجل بالفعل في المنصة.'], 422);
+            errorResponse('رقم الهاتف مسجل بالفعل في المنصة.', 422);
         }
     }
 
     $newUser = [
-        'id' => 'kw_user_' . time(),
-        'full_name' => $body['full_name'] ?? 'مستخدم جديد',
-        'email' => $body['email'] ?? 'user@directjobs.kw',
-        'phone' => $body['phone'] ?? '+965 90000000',
-        'password' => $body['password'] ?? '',
+        'id' => 'kw_user_' . bin2hex(random_bytes(6)),
+        'full_name' => $fullName,
+        'email' => $email,
+        'phone' => $phoneRaw,
+        'password' => password_hash($password, PASSWORD_BCRYPT),
         'role' => 'applicant',
         'governorate' => $body['governorate'] ?? 'محافظة العاصمة',
         'profession' => $body['profession'] ?? 'عام',
@@ -392,61 +473,159 @@ if ($uri === '/api/v1/auth/register' && $method === 'POST') {
         'country_of_residence' => $body['country_of_residence'] ?? 'Kuwait',
         'experience_years' => (int)($body['experience_years'] ?? 1),
         'bio' => $body['bio'] ?? '',
-        'is_verified' => true
+        'is_verified' => true,
+        'created_at' => date('Y-m-d H:i:s'),
     ];
     $db['users'][] = $newUser;
-    saveDb($db, $dataFile);
-    jsonResponse($newUser, 201, 'laravel_sanctum_token_' . time());
+    $token = issueSessionToken($db, $newUser['id'], $dataFile);
+    jsonResponse(sanitizeUser($newUser), 201, $token);
 }
 
 // 4. Auth: Register Company
 if ($uri === '/api/v1/auth/register-company' && $method === 'POST') {
     $email = strtolower(trim($body['email'] ?? ''));
-    $phone = preg_replace('/[^0-9]/', '', $body['phone'] ?? '');
+    $phoneRaw = trim($body['phone'] ?? '');
+    $phone = preg_replace('/[^0-9]/', '', $phoneRaw);
+    $password = (string)($body['password'] ?? '');
+    $companyName = trim($body['company_name'] ?? '');
+
+    if (empty($companyName) || empty($email) || strlen($password) < 6) {
+        errorResponse('يرجى إدخال اسم الشركة والبريد الإلكتروني وكلمة مرور لا تقل عن 6 أحرف.', 422);
+    }
 
     foreach (($db['users'] ?? []) as $u) {
         if (!empty($email) && strtolower($u['email'] ?? '') === $email) {
-            jsonResponse(['status' => 'error', 'message' => 'البريد الإلكتروني مسجل بالفعل للشركة.'], 422);
+            errorResponse('البريد الإلكتروني مسجل بالفعل للشركة.', 422);
         }
         if (!empty($phone) && preg_replace('/[^0-9]/', '', $u['phone'] ?? '') === $phone) {
-            jsonResponse(['status' => 'error', 'message' => 'رقم الهاتف مسجل بالفعل للشركة.'], 422);
+            errorResponse('رقم الهاتف مسجل بالفعل للشركة.', 422);
         }
     }
 
     $newUser = [
-        'id' => 'kw_company_' . time(),
-        'full_name' => $body['full_name'] ?? 'مسؤول التوظيف',
-        'company_name' => $body['company_name'] ?? 'شركة كويتية',
-        'commercial_license' => $body['commercial_license'] ?? 'KW-12345',
-        'email' => $body['email'] ?? 'hr@company.kw',
-        'phone' => $body['phone'] ?? '+965 22000000',
-        'password' => $body['password'] ?? '',
+        'id' => 'kw_company_' . bin2hex(random_bytes(6)),
+        'full_name' => trim($body['full_name'] ?? $companyName),
+        'company_name' => $companyName,
+        'commercial_license' => trim($body['commercial_license'] ?? ''),
+        'email' => $email,
+        'phone' => $phoneRaw,
+        'password' => password_hash($password, PASSWORD_BCRYPT),
         'role' => 'company',
         'governorate' => $body['governorate'] ?? 'محافظة العاصمة',
-        'is_verified' => true
+        'is_verified' => true,
+        'created_at' => date('Y-m-d H:i:s'),
     ];
     $db['users'][] = $newUser;
-    saveDb($db, $dataFile);
-    jsonResponse($newUser, 201, 'laravel_company_token_' . time());
+    $token = issueSessionToken($db, $newUser['id'], $dataFile);
+    jsonResponse(sanitizeUser($newUser), 201, $token);
 }
 
 // 5. Auth: Verify OTP
 if ($uri === '/api/v1/auth/verify-otp' && $method === 'POST') {
+    $code = trim($body['code'] ?? '');
+    if (empty($code) || strlen($code) < 4) {
+        errorResponse('يرجى إدخال رمز تحقق صحيح.', 422);
+    }
+    $userIdx = getAuthenticatedUserIndex($db);
+    if ($userIdx === null) {
+        errorResponse('يرجى تسجيل الدخول أولاً.', 401);
+    }
+    $user = $db['users'][$userIdx];
+    $expectedCode = $user['otp_code'] ?? null;
+    $expiresAt = $user['otp_expires_at'] ?? 0;
+    if (!$expectedCode || time() > $expiresAt || !hash_equals((string)$expectedCode, $code)) {
+        errorResponse('رمز التحقق غير صحيح أو منتهي الصلاحية.', 422);
+    }
+    unset($db['users'][$userIdx]['otp_code'], $db['users'][$userIdx]['otp_expires_at']);
+    $db['users'][$userIdx]['is_verified'] = true;
+    saveDb($db, $dataFile);
     jsonResponse(['verified' => true, 'message' => 'تم التحقق من الرمز بنجاح']);
 }
 
-// 5b. Auth: Logout
+// 5a. Auth: Forgot Password
+if ($uri === '/api/v1/auth/forgot-password' && $method === 'POST') {
+    $login = strtolower(trim($body['login'] ?? $body['email'] ?? ''));
+    if (empty($login)) {
+        errorResponse('يرجى إدخال البريد الإلكتروني أو رقم الهاتف.', 422);
+    }
+    // Always return generic success message to avoid account enumeration
+    jsonResponse([
+        'sent' => true,
+        'message' => 'إذا كان الحساب مسجلاً لدينا، سيتم التواصل معك أو إرسال تعليمات إعادة تعيين كلمة المرور.'
+    ]);
+}
+
+// 5b. Auth: Change Password
+if ($uri === '/api/v1/auth/change-password' && $method === 'POST') {
+    $userIdx = getAuthenticatedUserIndex($db);
+    if ($userIdx === null) {
+        errorResponse('غير مصرح. يرجى تسجيل الدخول مجدداً.', 401);
+    }
+    $currentPassword = (string)($body['current_password'] ?? '');
+    $newPassword = (string)($body['new_password'] ?? '');
+    if (empty($currentPassword) || strlen($newPassword) < 6) {
+        errorResponse('يرجى إدخال كلمة المرور الحالية وكلمة مرور جديدة لا تقل عن 6 أحرف.', 422);
+    }
+    $storedPassword = (string)($db['users'][$userIdx]['password'] ?? '');
+    if (!verifyUserPassword($storedPassword, $currentPassword)) {
+        errorResponse('كلمة المرور الحالية غير صحيحة.', 401);
+    }
+    $db['users'][$userIdx]['password'] = password_hash($newPassword, PASSWORD_BCRYPT);
+    saveDb($db, $dataFile);
+    jsonResponse(['success' => true, 'message' => 'تم تغيير كلمة المرور بنجاح']);
+}
+
+// 5c. Auth: Profile
+if ($uri === '/api/v1/auth/profile' && $method === 'GET') {
+    $userIdx = getAuthenticatedUserIndex($db);
+    if ($userIdx === null) {
+        errorResponse('غير مصرح. يرجى تسجيل الدخول مجدداً.', 401);
+    }
+    jsonResponse(['user' => sanitizeUser($db['users'][$userIdx])]);
+}
+
+// 5d. Auth: Logout
 if ($uri === '/api/v1/auth/logout' && ($method === 'POST' || $method === 'GET')) {
+    $token = getBearerToken();
+    if ($token && isset($db['sessions']) && is_array($db['sessions'])) {
+        $tokenHash = hash('sha256', $token);
+        $db['sessions'] = array_values(array_filter($db['sessions'], function ($s) use ($tokenHash) {
+            return !isset($s['token_hash']) || !hash_equals($s['token_hash'], $tokenHash);
+        }));
+        saveDb($db, $dataFile);
+    }
     jsonResponse(['success' => true, 'message' => 'تم تسجيل الخروج بنجاح']);
 }
 
-// 5c. Auth: Delete Account Permanently
+// 5e. Auth: Delete Account Permanently
 if ($uri === '/api/v1/auth/delete-account' && ($method === 'DELETE' || $method === 'POST')) {
-    $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-    // Attempt to purge matching user if token provided
-    if (!empty($authHeader) && isset($db['users']) && is_array($db['users'])) {
-        // Can filter out user if needed, or simply acknowledge deletion
+    $userIdx = getAuthenticatedUserIndex($db);
+    if ($userIdx === null) {
+        errorResponse('غير مصرح. يرجى تسجيل الدخول مجدداً.', 401);
     }
+    $targetUser = $db['users'][$userIdx];
+    $password = (string)($body['password'] ?? '');
+    if (!empty($targetUser['password'])) {
+        if (empty($password) || !verifyUserPassword($targetUser['password'], $password)) {
+            errorResponse('كلمة المرور غير صحيحة. تعذر حذف الحساب.', 401);
+        }
+    }
+    $userId = $targetUser['id'];
+    // Permanently remove user
+    array_splice($db['users'], $userIdx, 1);
+    // Revoke all sessions for this user
+    if (isset($db['sessions']) && is_array($db['sessions'])) {
+        $db['sessions'] = array_values(array_filter($db['sessions'], function ($s) use ($userId) {
+            return ($s['user_id'] ?? null) !== $userId;
+        }));
+    }
+    // Remove user's applications if stored with user_id
+    if (isset($db['applications']) && is_array($db['applications'])) {
+        $db['applications'] = array_values(array_filter($db['applications'], function ($a) use ($userId) {
+            return ($a['user_id'] ?? null) !== $userId;
+        }));
+    }
+    saveDb($db, $dataFile);
     jsonResponse(['success' => true, 'message' => 'تم حذف الحساب نهائياً']);
 }
 

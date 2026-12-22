@@ -93,7 +93,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
         setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
     }
     session_destroy();
-    header('Location: /admin.php');
+    header('Location: /admin');
     exit;
 }
 
@@ -111,7 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_login'])) {
         $_SESSION['dw_admin_email'] = $storedEmail;
         $_SESSION['dw_admin_name'] = $adminConfig['name'] ?? 'Admin';
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-        header('Location: /admin.php');
+        header('Location: /admin');
         exit;
     } else {
         $loginError = 'Invalid admin email or password.';
@@ -561,7 +561,7 @@ if (isset($_GET['api'])) {
 
 <?php if (!isAdminLoggedIn()): ?>
   <div class="login-wrap">
-    <form class="login-card" method="POST" action="/admin.php">
+    <form class="login-card" method="POST" action="/admin">
       <div class="login-logo">DW</div>
       <h1>Direct Work Admin</h1>
       <p>Sign in to manage users, jobs, candidates, ads, services, chats & pricing.</p>
@@ -602,7 +602,7 @@ if (isset($_GET['api'])) {
       </nav>
       <div class="sidebar-footer">
         <div style="margin-bottom:8px;color:#fff;font-weight:600;"><?= htmlspecialchars($_SESSION['dw_admin_email'] ?? '') ?></div>
-        <a href="/admin.php?action=logout" class="btn btn-danger btn-sm" style="width:100%;">Logout</a>
+        <a href="/admin?action=logout" class="btn btn-danger btn-sm" style="width:100%;">Logout</a>
       </div>
     </aside>
 
@@ -611,8 +611,8 @@ if (isset($_GET['api'])) {
         <h2 id="pageTitle">Dashboard</h2>
         <div class="topbar-actions">
           <button class="btn btn-outline btn-sm" onclick="loadAll()">Refresh Data</button>
-          <a class="btn btn-outline btn-sm" href="/admin.php?export=users_csv">Export Users CSV</a>
-          <a class="btn btn-outline btn-sm" href="/admin.php?export=db_json">Backup DB JSON</a>
+          <a class="btn btn-outline btn-sm" href="/admin?export=users_csv">Export Users CSV</a>
+          <a class="btn btn-outline btn-sm" href="/admin?export=db_json">Backup DB JSON</a>
         </div>
       </div>
 
@@ -784,7 +784,7 @@ if (isset($_GET['api'])) {
     }
 
     async function apiPost(action, body) {
-      const res = await fetch('/admin.php?api=' + encodeURIComponent(action), {
+      const res = await fetch('/admin?api=' + encodeURIComponent(action), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
         body: JSON.stringify({ ...body, csrf_token: CSRF }),
@@ -809,7 +809,7 @@ if (isset($_GET['api'])) {
     });
 
     async function loadAll() {
-      const res = await fetch('/admin.php?api=overview');
+      const res = await fetch('/admin?api=overview');
       const json = await res.json();
       if (json.status !== 'success') {
         showToast(json.message || 'Failed to load data');

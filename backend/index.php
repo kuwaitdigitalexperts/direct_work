@@ -15,8 +15,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 header('Content-Type: application/json; charset=UTF-8');
 
-// Storage directory
-$dbDir = __DIR__ . '/storage';
+// Storage directory (supports both Laravel public/ and standalone)
+$dbDir = __DIR__ . '/../storage/app';
+if (!file_exists($dbDir . '/direct_jobs_database.json')) {
+    $dbDir = __DIR__ . '/storage';
+}
 if (!is_dir($dbDir)) {
     mkdir($dbDir, 0777, true);
 }
