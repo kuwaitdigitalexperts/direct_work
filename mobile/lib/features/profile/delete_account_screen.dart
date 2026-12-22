@@ -56,7 +56,9 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
     setState(() => _isDeleting = true);
 
     try {
-      await ref.read(authProvider.notifier).deleteAccount();
+      await ref.read(authProvider.notifier).deleteAccount(
+            password: _passwordController.text,
+          );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

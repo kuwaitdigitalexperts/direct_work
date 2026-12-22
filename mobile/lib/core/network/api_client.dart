@@ -1,7 +1,4 @@
-import 'dart:io' show HttpClient, Socket, X509Certificate;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_endpoints.dart';
 
@@ -16,7 +13,7 @@ class ApiClient {
   ApiClient._internal() {
     dio = Dio(
       BaseOptions(
-        baseUrl: 'https://directwork.site',
+        baseUrl: ApiEndpoints.baseUrl,
         connectTimeout: const Duration(seconds: 30),
         receiveTimeout: const Duration(seconds: 30),
         headers: {
@@ -27,29 +24,9 @@ class ApiClient {
       ),
     );
 
-    if (!kIsWeb) {
-      final adapter = dio.httpClientAdapter;
-      if (adapter is IOHttpClientAdapter) {
-        adapter.createHttpClient = () {
-          final client = HttpClient();
-          client.badCertificateCallback = (X509Certificate cert, String host, int port) {
-            return true;
-          };
-          return client;
-        };
-      }
-    }
-
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          // Ensure all API calls consistently route through /api/v1
-          if (!options.path.startsWith('http')) {
-            if (!options.path.startsWith('/api/v1')) {
-              options.path = '/api/v1' + (options.path.startsWith('/') ? options.path : '/' + options.path);
-            }
-          }
-
           try {
             final token = await _storage.read(key: tokenKey);
             if (token != null && token.isNotEmpty) {

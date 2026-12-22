@@ -174,13 +174,27 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  Future<String> forgotPassword(String loginId) async {
+    return await _service.forgotPassword(loginId: loginId);
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _service.changePassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+    );
+  }
+
   Future<void> logout() async {
     await _service.logout();
     state = const AuthState();
   }
 
-  Future<void> deleteAccount() async {
-    await _service.deleteAccount();
+  Future<void> deleteAccount({required String password}) async {
+    await _service.deleteAccount(password: password);
     state = const AuthState();
   }
 }

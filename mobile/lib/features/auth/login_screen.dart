@@ -6,6 +6,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/country_provider.dart';
 import '../../shared/widgets/app_button.dart';
+import '../../providers/auth_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -48,6 +49,49 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final l10n = AppLocalizations.of(context);
+    final controller = TextEditingController(text: _loginController.text.trim());
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('forgot_password')),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.emailAddress,
+          decoration: InputDecoration(
+            hintText: l10n.isArabic ? 'البريد الإلكتروني أو رقم الهاتف' : 'Email or Phone Number',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.isArabic ? 'إلغاء' : 'Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.isArabic ? 'إرسال' : 'Send'),
+          ),
+        ],
+      ),
+    );
+    if (submitted == true && mounted) {
+      try {
+        final msg = await ref.read(authProvider.notifier).forgotPassword(controller.text.trim());
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(backgroundColor: AppColors.error, content: Text(e.toString())),
+          );
+        }
+      }
+    }
+    controller.dispose();
   }
 
   @override
@@ -178,17 +222,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            l10n.isArabic
-                                ? 'سيتم إرسال رابط استعادة كلمة المرور إلى هاتفك أو بريدك الإلكتروني.'
-                                : 'A password reset link will be sent to your phone or email.',
-                          ),
-                        ),
-                      );
-                    },
+                    onPressed: _showForgotPasswordDialog,
                     child: Text(
                       l10n.translate('forgot_password'),
                       style: const TextStyle(
