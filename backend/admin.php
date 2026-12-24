@@ -564,7 +564,7 @@ if (isset($_GET['api'])) {
     <form class="login-card" method="POST" action="/admin">
       <div class="login-logo">DW</div>
       <h1>Direct Work Admin</h1>
-      <p>Sign in to manage users, jobs, candidates, ads, services, chats & pricing.</p>
+      <p>Sign in to manage users, jobs, candidates, applications & chats.</p>
       <?php if ($loginError): ?>
         <div class="error-box"><?= htmlspecialchars($loginError) ?></div>
       <?php endif; ?>
@@ -595,10 +595,7 @@ if (isset($_GET['api'])) {
         <button class="nav-item" data-tab="jobs"><span>Jobs</span><span class="nav-count" id="cnt-jobs">0</span></button>
         <button class="nav-item" data-tab="applicants"><span>CV Pool</span><span class="nav-count" id="cnt-applicants">0</span></button>
         <button class="nav-item" data-tab="applications"><span>Applications</span><span class="nav-count" id="cnt-applications">0</span></button>
-        <button class="nav-item" data-tab="services"><span>Services</span><span class="nav-count" id="cnt-services">0</span></button>
-        <button class="nav-item" data-tab="ads"><span>Commercial Ads</span><span class="nav-count" id="cnt-ads">0</span></button>
         <button class="nav-item" data-tab="chats"><span>Chats</span><span class="nav-count" id="cnt-chats">0</span></button>
-        <button class="nav-item" data-tab="settings"><span>Pricing & Settings</span></button>
       </nav>
       <div class="sidebar-footer">
         <div style="margin-bottom:8px;color:#fff;font-weight:600;"><?= htmlspecialchars($_SESSION['dw_admin_email'] ?? '') ?></div>
@@ -690,63 +687,11 @@ if (isset($_GET['api'])) {
         </div>
       </section>
 
-      <!-- SERVICES TAB -->
-      <section id="tab-services" class="hidden">
-        <div class="card">
-          <div class="toolbar" style="justify-content:space-between;">
-            <input type="text" id="serviceSearch" placeholder="Search services..." oninput="renderServices()" />
-            <button class="btn btn-primary" onclick="openServiceModal()">+ Add Service</button>
-          </div>
-          <div class="table-wrap" id="servicesTable"></div>
-        </div>
-      </section>
-
-      <!-- COMMERCIAL ADS TAB -->
-      <section id="tab-ads" class="hidden">
-        <div class="card">
-          <div class="toolbar" style="justify-content:space-between;">
-            <input type="text" id="adSearch" placeholder="Search ads..." oninput="renderAds()" />
-            <button class="btn btn-primary" onclick="openAdModal()">+ Add Commercial Ad</button>
-          </div>
-          <div class="table-wrap" id="adsTable"></div>
-        </div>
-      </section>
-
       <!-- CHATS TAB -->
       <section id="tab-chats" class="hidden">
         <div class="card">
           <div class="card-title" style="margin-bottom:12px;">Chat Rooms & Messages</div>
           <div class="table-wrap" id="chatsTable"></div>
-        </div>
-      </section>
-
-      <!-- SETTINGS & PRICING TAB -->
-      <section id="tab-settings" class="hidden">
-        <div class="two-col">
-          <div class="card">
-            <div class="card-title" style="margin-bottom:12px;">Application Pricing (JSON)</div>
-            <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">Edit country pricing rules used by the mobile app.</p>
-            <div class="field">
-              <textarea id="pricingJson" rows="12" style="font-family:monospace;font-size:12.5px;"></textarea>
-            </div>
-            <button class="btn btn-primary" onclick="savePricing()">Save Pricing</button>
-          </div>
-          <div class="card">
-            <div class="card-title" style="margin-bottom:12px;">Change Admin Password</div>
-            <p style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">For security, change the default password right after first login.</p>
-            <div class="field">
-              <label>Current Password</label>
-              <input type="password" id="admCurPass" />
-            </div>
-            <div class="field">
-              <label>New Password (min 8 chars)</label>
-              <input type="password" id="admNewPass" />
-            </div>
-            <button class="btn btn-primary" onclick="changeAdminPassword()">Update Password</button>
-            <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);" />
-            <div class="card-title" style="margin-bottom:8px;">System Info</div>
-            <div id="systemInfo" style="font-size:12.5px;color:var(--muted);line-height:1.7;"></div>
-          </div>
         </div>
       </section>
     </main>
@@ -766,10 +711,7 @@ if (isset($_GET['api'])) {
       jobs: 'Jobs Management',
       applicants: 'Applicants CV Pool',
       applications: 'Job Applications',
-      services: 'Services Marketplace',
-      ads: 'Commercial Ads',
       chats: 'Chats & Messages',
-      settings: 'Pricing & Admin Settings',
     };
 
     function esc(s) {
@@ -820,8 +762,6 @@ if (isset($_GET['api'])) {
       document.getElementById('cnt-jobs').textContent = DB.jobs.length;
       document.getElementById('cnt-applicants').textContent = DB.applicants.length;
       document.getElementById('cnt-applications').textContent = DB.applications.length;
-      document.getElementById('cnt-services').textContent = DB.services.length;
-      document.getElementById('cnt-ads').textContent = DB.commercial_ads.length;
       document.getElementById('cnt-chats').textContent = DB.rooms.length;
 
       renderDashboard();
@@ -829,10 +769,7 @@ if (isset($_GET['api'])) {
       renderJobs();
       renderApplicants();
       renderApplications();
-      renderServices();
-      renderAds();
       renderChats();
-      renderSettings();
     }
 
     function renderDashboard() {
@@ -846,10 +783,8 @@ if (isset($_GET['api'])) {
         ['Active Jobs', DB.jobs.length, `${pinned} pinned listings`, 'jobs'],
         ['CV Pool', DB.applicants.length, 'Registered candidate CVs', 'applicants'],
         ['Applications', DB.applications.length, `${pendingApps} pending review`, 'applications'],
-        ['Services', DB.services.length, 'Marketplace listings', 'services'],
-        ['Commercial Ads', DB.commercial_ads.length, 'Banner & featured ads', 'ads'],
         ['Chat Rooms', DB.rooms.length, `${DB.messages.length} messages total`, 'chats'],
-        ['Active Sessions', DB.sessions_count, 'Live app bearer tokens', 'settings'],
+        ['Active Sessions', DB.sessions_count, 'Live app bearer tokens', 'users'],
       ];
       document.getElementById('kpiGrid').innerHTML = cards.map(([l,v,s,t]) => `
         <div class="kpi" onclick="switchTab('${t}')">
@@ -890,7 +825,6 @@ if (isset($_GET['api'])) {
             <td><span class="badge ${u.is_verified ? 'badge-green' : 'badge-amber'}">${u.is_verified ? 'Verified' : 'Unverified'}</span></td>
             <td class="actions">
               <button class="btn btn-outline btn-sm" onclick="toggleVerify('${esc(u.id)}')">${u.is_verified ? 'Unverify' : 'Verify'}</button>
-              <button class="btn btn-warning btn-sm" onclick="resetUserPass('${esc(u.id)}','${esc(u.email)}')">Reset Pass</button>
               <button class="btn btn-danger btn-sm" onclick="deleteUser('${esc(u.id)}','${esc(u.email)}')">Delete</button>
             </td>
           </tr>`).join('')}
